@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import colorsys
 import enum
-from typing import Any
+from typing import Any, Final
 
 import zigpy.types as t
 from zigpy.zcl import foundation
@@ -71,6 +71,45 @@ class SilvercrestEffect(t.enum8):
     Sparkles = 0x0D
     Carnaval = 0x0E
     Glow = 0x0F
+
+
+class SilvercrestColorPalette(t.enum8):
+    Default = 0x00
+    White_red = 0x01
+    Red_green = 0x02
+    White_blue = 0x03
+    Warm_gold = 0x04
+    Red_gold = 0x05
+    Christmas = 0x06
+
+
+_EFFECT_COLOR_COUNTS: dict[int, int] = {
+    SilvercrestEffect.Steady: 1,
+    SilvercrestEffect.Snow: 1,
+    SilvercrestEffect.Rainbow: 0,
+    SilvercrestEffect.Snake: 6,
+    SilvercrestEffect.Twinkle: 2,
+    SilvercrestEffect.Firework: 2,
+    SilvercrestEffect.Horizontal_flag: 3,
+    SilvercrestEffect.Waves: 3,
+    SilvercrestEffect.Updown: 2,
+    SilvercrestEffect.Vintage: 1,
+    SilvercrestEffect.Fading: 1,
+    SilvercrestEffect.Collide: 1,
+    SilvercrestEffect.Strobe: 5,
+    SilvercrestEffect.Sparkles: 3,
+    SilvercrestEffect.Carnaval: 6,
+    SilvercrestEffect.Glow: 6,
+}
+
+_PALETTE_COLORS: dict[int, list[str]] = {
+    SilvercrestColorPalette.White_red: ["ffffff", "ff0000"],
+    SilvercrestColorPalette.Red_green: ["ff0000", "00ff00"],
+    SilvercrestColorPalette.White_blue: ["ffffff", "0000ff"],
+    SilvercrestColorPalette.Warm_gold: ["ffaa44", "ff6600"],
+    SilvercrestColorPalette.Red_gold: ["ff0000", "ffaa00"],
+    SilvercrestColorPalette.Christmas: ["ff0000", "00ff00", "ffffff"],
+}
 
 
 def clamp(v: float, lo: float, hi: float) -> float:
@@ -155,26 +194,42 @@ def mired_to_dp4(value: int) -> int:
     return round((COLOR_TEMP_MAX - v) * 1000 / (COLOR_TEMP_MAX - COLOR_TEMP_MIN))
 
 
+_CURRENT_PALETTE: SilvercrestColorPalette = SilvercrestColorPalette.Default
+
+
 def dp6_to_effect(value: Any) -> SilvercrestEffect:
-    s = str(value)
+    s = str(value).strip().lower()
     try:
         return SilvercrestEffect(int(s[0:2], 16))
     except (ValueError, IndexError):
         return SilvercrestEffect.Steady
 
 
-def effect_to_dp6(value: Any) -> str:
-    """Write effect with a neutral 50% speed and no explicit colors.
+def build_dp6(effect: int, palette: int = SilvercrestColorPalette.Default) -> str:
+    """Build DP6 ASCII string with 50% speed and optional palette colors."""
+    color_count = _EFFECT_COLOR_COUNTS.get(effect, 0)
+    palette_colors = _PALETTE_COLORS.get(palette)
+    if not palette_colors or color_count == 0:
+        return f"{effect:02x}32"
+    colors = [palette_colors[i % len(palette_colors)] for i in range(color_count)]
+    return f"{effect:02x}32{''.join(colors)}"
 
-    Z2M maps speed 0..100 to 0..64 and writes it as two decimal ASCII digits.
-    50% therefore maps to 32 -> "32".
-    """
-    effect = int(value)
-    return f"{effect:02x}32"
+
+def effect_to_dp6(value: Any) -> str:
+    """Write effect with a neutral 50% speed and the active color palette."""
+    return build_dp6(int(value), _CURRENT_PALETTE)
 
 
 class SilvercrestColorCluster(CustomCluster, Color):
     """Color cluster translating ZCL XY/CCT commands to Tuya datapoints."""
+
+    class AttributeDefs(Color.AttributeDefs):
+        string_color_palette: Final = foundation.ZCLAttributeDef(
+            id=0xEF10,
+            type=SilvercrestColorPalette,
+            access="rw",
+            is_manufacturer_specific=True,
+        )
 
     _CONSTANT_ATTRIBUTES = {
         Color.AttributeDefs.color_capabilities.id: (
@@ -187,6 +242,34 @@ class SilvercrestColorCluster(CustomCluster, Color):
         Color.AttributeDefs.color_temp_physical_min.id: COLOR_TEMP_MIN,
         Color.AttributeDefs.color_temp_physical_max.id: COLOR_TEMP_MAX,
     }
+
+    async def write_attributes(
+        self,
+        attributes: dict[str | int, Any],
+        manufacturer: int | None = None,
+    ) -> list[list[foundation.WriteAttributesStatusRecord]]:
+        global _CURRENT_PALETTE
+
+        remaining = dict(attributes)
+        palette_attr_id = self.AttributeDefs.string_color_palette.id
+
+        if "string_color_palette" in remaining or palette_attr_id in remaining:
+            raw_palette = remaining.pop(
+                "string_color_palette", remaining.pop(palette_attr_id, None)
+            )
+            palette = SilvercrestColorPalette(int(raw_palette))
+            _CURRENT_PALETTE = palette
+            self.update_attribute(palette_attr_id, palette)
+
+            effect = self.endpoint.tuya_manufacturer.get("string_effect")
+            effect_id = int(effect) if effect is not None else int(SilvercrestEffect.Steady)
+            await self._send_tuya_dp(2, SilvercrestMode.EFFECT)
+            await self._send_tuya_dp(6, build_dp6(effect_id, palette))
+
+        if remaining:
+            return await super().write_attributes(remaining, manufacturer=manufacturer)
+
+        return [[foundation.WriteAttributesStatusRecord(foundation.Status.SUCCESS)]]
 
     async def _send_tuya_dp(self, dp: int, value: object) -> None:
         # Use the Tuya MCU cluster's normal conversion/write path.
@@ -319,7 +402,7 @@ class SilvercrestColorCluster(CustomCluster, Color):
 (
     TuyaQuirkBuilder("_TZE200_s8gkrkxk", "TS0601")
 
-    # Keep the working native light entity, but replace Color Control with
+    # Keep the working native light entity, and replace Color Control with
     # the protocol translator above.
     .replaces(SilvercrestColorCluster)
 
@@ -384,6 +467,15 @@ class SilvercrestColorCluster(CustomCluster, Color):
         entity_type=EntityType.STANDARD,
         translation_key="string_effect",
         fallback_name="String effect",
+    )
+    .enum(
+        attribute_name="string_color_palette",
+        enum_class=SilvercrestColorPalette,
+        cluster_id=Color.cluster_id,
+        endpoint_id=1,
+        entity_type=EntityType.STANDARD,
+        translation_key="string_color_palette",
+        fallback_name="Color palette",
     )
 
     .add_to_registry()
