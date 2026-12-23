@@ -47,6 +47,7 @@ The current quirk provides:
 -   XY color control
 -   Color temperature
 -   Tuya effect selection
+-   Tuya effect color palette selection (`Color palette` select entity)
 -   Incoming brightness updates
 -   Incoming color/brightness updates
 -   Incoming effect updates
@@ -107,9 +108,25 @@ DP6 exposes the following effects:
 Effects are currently exposed as a separate Home Assistant `select`
 entity named **String effect**.
 
+A second `select` entity named **Color palette** (`string_color_palette`)
+lets you choose a color scheme (`Default`, `White_red`, `Red_green`,
+`White_blue`, `Warm_gold`, `Red_gold`, `Christmas`) independently of the
+16 base effects. Changing **Color palette** switches the device to effect
+mode (`DP2 = 2`) and sends the combined `EE + 32 + RRGGBB...` DP6
+payload, repeating the palette colors to match the number of color slots
+each effect supports:
+
+-   **0 colors:** `Rainbow`
+-   **1 color:** `Steady`, `Snow`, `Vintage`, `Fading`, `Collide` (uses
+    the first palette color)
+-   **2 colors:** `Twinkle`, `Firework`, `Updown`
+-   **3 colors:** `Horizontal flag`, `Waves`, `Sparkles`
+-   **5 colors:** `Strobe`
+-   **6 colors:** `Snake`, `Carnaval`, `Glow`
+
 When an effect is selected, the quirk writes a neutral fixed effect
-speed. Effect-speed control is not currently exposed as a separate
-entity.
+speed (`50%` / `32`). Effect-speed control is not currently exposed as a
+separate entity.
 
 ## Installation
 
