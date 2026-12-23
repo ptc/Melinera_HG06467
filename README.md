@@ -14,10 +14,10 @@ device supports color and effects.
 
 ## Tested environment
 
--   Home Assistant: **2026.8.1**
--   ZHA: **2.1.0**
--   zha-quirks: **2.2.0**
--   Home Assistant OS: **18.2**
+-   Home Assistant: **2026.12.3**
+-   ZHA: **2.5.2**
+-   zha-quirks: **2.5.1**
+-   Home Assistant OS: **18.5**
 
 The original device signature contains the standard Color Control
 cluster `0x0300` and the Tuya manufacturer-specific cluster `0xEF00`.
